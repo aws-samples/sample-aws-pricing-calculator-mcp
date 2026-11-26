@@ -2482,9 +2482,21 @@ describe('canRehydrate — determined-but-omitted selector (issue #48)', () => {
   const PER_SVC = new Map([['rdsSql', def]]);
   // Unbundled Licensing is TRUE for m7i, FALSE for t3 — varies globally,
   // pinned per instance.
+  //
+  // Shaped like the LIVE file (eu-west-2, rds-sqlserver-calc): every
+  // instance × deployment combination carries a SIBLING tuple whose
+  // "Unbundled Licensing" is an EMPTY STRING next to the real value, so
+  // the live global domain is ["FALSE", "", "TRUE"]. An empty value means
+  // the selector does not apply to that tuple — it is not a second value
+  // on offer. Counting it as one made the per-row value look un-pinned and
+  // silently disabled this whole predicate against real data (the 1.3.4
+  // fix for issue #48 passed only because the fixture omitted the
+  // siblings).
   const validTuples = [
     { 'Instance Type': 'db.m7i.large', 'Deployment Option': 'Single-AZ', 'Unbundled Licensing': 'TRUE' },
+    { 'Instance Type': 'db.m7i.large', 'Deployment Option': 'Single-AZ', 'Unbundled Licensing': '' },
     { 'Instance Type': 'db.t3.small', 'Deployment Option': 'Single-AZ', 'Unbundled Licensing': 'FALSE' },
+    { 'Instance Type': 'db.t3.small', 'Deployment Option': 'Single-AZ', 'Unbundled Licensing': '' },
   ];
   const blobWith = (row) => ({
     services: { s1: {
@@ -2546,6 +2558,23 @@ describe('canRehydrate — determined-but-omitted selector (issue #48)', () => {
     // so Unbundled Licensing is not uniquely determined → no demand.
     const r = run({ 'Deployment Option': { value: 'Single-AZ' } });
     assert.equal(omittedFails(r).length, 0);
+  });
+
+  it('stays silent when the only candidate value is the empty sentinel', () => {
+    // An instance whose tuples carry NO real value for the selector: there
+    // is nothing to demand, so the predicate must not fire — and must never
+    // name "" as the value to set.
+    const r = canRehydrate({
+      savedBlob: blobWith({ 'Instance Type': { value: 'db.m8i.large' }, 'Deployment Option': { value: 'Single-AZ' } }),
+      manifest: new Map(), perServiceDefinitions: PER_SVC,
+      aggregations: new Map([['rdsSql', [
+        ...validTuples,
+        { 'Instance Type': 'db.m8i.large', 'Deployment Option': 'Single-AZ', 'Unbundled Licensing': '' },
+      ]]]),
+      selectorDefaults: new Map([['rdsSql', { 'Unbundled Licensing': 'FALSE' }]]),
+    });
+    assert.equal(omittedFails(r).length, 0,
+      `empty sentinel is not a demandable value; got ${JSON.stringify(omittedFails(r))}`);
   });
 });
 
