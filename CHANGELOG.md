@@ -13,6 +13,10 @@ All notable changes to the AWS Pricing Calculator MCP server are documented here
 - **Missing-required-field refusals now include the catalog trap** for that service, single and batched, the same way parent-envelope hints already did.
 - Fixed `test/catalog-roundtrip.test.js` and `author-catalog.js save` misreading child services that are nested under a parent envelope. They compared the parent instead of the child. This clears the known `npm run test:network` failures for ALB, NAT Gateway and Transit Gateway.
 
+## [1.3.9] - 2026-11-26
+
+- Additional fix for [#48](https://github.com/aws-samples/sample-aws-pricing-calculator-mcp/issues/48)
+
 ## [1.3.8] - 2026-11-13
 
 - Fixed Issue [#57](https://github.com/aws-samples/sample-aws-pricing-calculator-mcp/issues/57)
