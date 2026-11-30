@@ -70,9 +70,29 @@ const pkg = require('./package.json');
 // `estimates` (module-level), so separate requests still share it.
 const registrations = [];
 function tool(...args) { registrations.push(args); }
-function buildServer() {
+
+// MCP_DISABLED_TOOLS: comma-separated tool names to leave unregistered, for
+// deployments that can't serve a tool — e.g. get_estimate_cost on a host
+// without Playwright/Chromium, where every call would only return install
+// instructions that nobody can act on. Read when the server is built.
+function parseDisabledTools(env = process.env) {
+  return new Set((env.MCP_DISABLED_TOOLS || '').split(',').map((s) => s.trim()).filter(Boolean));
+}
+function enabledToolNames(env = process.env) {
+  const disabled = parseDisabledTools(env);
+  return registrations.map(([name]) => name).filter((name) => !disabled.has(name));
+}
+let warnedUnknownDisabled = false;
+function buildServer(env = process.env) {
+  const disabled = parseDisabledTools(env);
+  if (!warnedUnknownDisabled) {
+    warnedUnknownDisabled = true;
+    const known = new Set(registrations.map(([name]) => name));
+    const unknown = [...disabled].filter((n) => !known.has(n));
+    if (unknown.length) process.stderr.write(`WARN: MCP_DISABLED_TOOLS names unknown tool(s): ${unknown.join(', ')}\n`);
+  }
   const s = new McpServer({ name: pkg.name, version: pkg.version });
-  for (const args of registrations) s.tool(...args);
+  for (const args of registrations) if (!disabled.has(args[0])) s.tool(...args);
   return s;
 }
 
@@ -93,14 +113,18 @@ tool(
   desc.GET_SERVER_INFO,
   {},
   { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
-  traceTool('get_server_info', async () => mcpJsonOk({
+  traceTool('get_server_info', async () => getServerInfoResult())
+);
+
+function getServerInfoResult(env = process.env) {
+  return mcpJsonOk({
     name: pkg.name,
     version: pkg.version,
     description: pkg.description,
-    tools: ['search_services', 'get_service_fields', 'create_estimate', 'add_service', 'build_estimate', 'validate_estimate', 'export_estimate', 'import_estimate', 'get_estimate_cost', 'get_server_info'],
+    tools: enabledToolNames(env),
     partitions: Object.keys(PARTITIONS),
-  }))
-);
+  });
+}
 
 tool(
   'search_services',
@@ -543,7 +567,7 @@ async function main() {
 
 // Test-only export. Production callers ignore this. Lets tests inspect the
 // configured store and any other internals without forking the module.
-module.exports = { __test: { store: estimates, buildServer, createHttpApp, httpResponseMode, addEntries, exportWithLint, lintEstimate, buildEstimateHandler, getEstimateCostHandler } };
+module.exports = { __test: { store: estimates, buildServer, createHttpApp, httpResponseMode, parseDisabledTools, getServerInfoResult, addEntries, exportWithLint, lintEstimate, buildEstimateHandler, getEstimateCostHandler } };
 
 // Auto-start when invoked directly (`node mcp-server.js`) or when the
 // HTTP-mode env var is set. The latter handles bundled deployments where

@@ -250,6 +250,7 @@ All optional. The full set is also documented machine-readably in `dist/bundle-c
 |---|---|---|
 | `AWS_SAVE_URL` | CloudFront save URL | Override the AWS Calculator save endpoint (testing only). |
 | `MCP_TRANSPORT` | `stdio` | `stdio` or `http`. HTTP listens on `PORT` (default `8000`) bound to `HOST` (default `127.0.0.1`). |
+| `MCP_DISABLED_TOOLS` | — | Comma-separated tool names to leave unregistered, e.g. `get_estimate_cost` on a host without Playwright/Chromium. Disabled tools are absent from `tools/list` and `get_server_info`. |
 | `MCP_HTTP_RESPONSE` | `sse` | HTTP only. `sse` answers each POST with a `text/event-stream`; `json` with a single `application/json` body. No tool streams progress, so `json` is the simpler choice behind proxies and gateways. |
 | `ESTIMATES_STORE` | `memory` | In-flight estimate store. See [Estimate persistence](#estimate-persistence). |
 | `ESTIMATES_TABLE` | — | DynamoDB table name. Required when `ESTIMATES_STORE=dynamodb`. |
