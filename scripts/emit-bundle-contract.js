@@ -53,6 +53,13 @@ const contract = {
       purpose: 'Selects the MCP transport. stdio is the default for local CLI usage; http starts an Express server for hosted deployments.',
       readBy: 'mcp-server.js',
     },
+    MCP_HTTP_RESPONSE: {
+      type: 'enum',
+      values: ['sse', 'json'],
+      default: 'sse',
+      purpose: 'HTTP transport only. sse answers each POST with a text/event-stream; json with a single application/json body. No tool streams progress, so json is the simpler choice behind proxies and gateways. Unknown values fall back to sse with a stderr warning.',
+      readBy: 'mcp-server.js#httpResponseMode',
+    },
     TRACE: {
       type: 'enum',
       values: ['on', '1', 'true', 'yes', 'off'],
