@@ -2,6 +2,13 @@
 
 All notable changes to the AWS Pricing Calculator MCP server are documented here.
 
+## [Unreleased]
+
+- Fixed **HTTP tool calls losing their result when another request arrived mid-call** (`mcp-server.js`). The `/mcp` handler shared one `McpServer` and called `server.close()` on every POST, so an overlapping request tore down the in-flight call's transport. The tool still ran and its writes committed, but the caller got `200` with an empty body (SSE) or no response (JSON). Hosting runtimes that send a periodic MCP `ping` hit this on a steady fraction of tool calls, and a client that retried `add_service` appended a duplicate entry. The handler now builds one `McpServer` and transport per request (the SDK's stateless pattern); the estimate store is still shared. Possibly related: [#7](https://github.com/aws-samples/sample-aws-pricing-calculator-mcp/issues/7).
+- Added **`MCP_HTTP_RESPONSE`** (`sse` | `json`, default `sse`, so behavior is unchanged) to answer HTTP POSTs with a single `application/json` body instead of an SSE stream.
+- Added **`MCP_DISABLED_TOOLS`** (comma-separated tool names) to leave tools unregistered, for hosted deployments that can't serve one. For example, `get_estimate_cost` on a host without Playwright/Chromium otherwise answers every call with install instructions that nobody can act on. Disabled tools are absent from `tools/list` and `get_server_info`; unknown names log a warning. `get_server_info` now builds its tool list from the registrations instead of a hard-coded array.
+- Added `test/http-concurrency.test.js` and `test/http-transport.test.js`, the first tests of the HTTP path. The overlap tests fail on the previous handler in both modes and pass now.
+
 ## [1.3.8] - 2026-11-13
 
 - Fixed Issue [#57](https://github.com/aws-samples/sample-aws-pricing-calculator-mcp/issues/57)

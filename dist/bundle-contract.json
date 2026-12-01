@@ -33,6 +33,22 @@
       "purpose": "Selects the MCP transport. stdio is the default for local CLI usage; http starts an Express server for hosted deployments.",
       "readBy": "mcp-server.js"
     },
+    "MCP_HTTP_RESPONSE": {
+      "type": "enum",
+      "values": [
+        "sse",
+        "json"
+      ],
+      "default": "sse",
+      "purpose": "HTTP transport only. sse answers each POST with a text/event-stream; json with a single application/json body. No tool streams progress, so json is the simpler choice behind proxies and gateways. Unknown values fall back to sse with a stderr warning.",
+      "readBy": "mcp-server.js#httpResponseMode"
+    },
+    "MCP_DISABLED_TOOLS": {
+      "type": "string",
+      "default": "",
+      "purpose": "Comma-separated tool names to leave unregistered, for deployments that cannot serve a tool (e.g. get_estimate_cost on a host without Playwright/Chromium). Disabled tools are absent from tools/list and get_server_info. Unknown names are ignored with a stderr warning.",
+      "readBy": "mcp-server.js#parseDisabledTools"
+    },
     "TRACE": {
       "type": "enum",
       "values": [
