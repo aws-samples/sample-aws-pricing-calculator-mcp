@@ -624,3 +624,69 @@ describe('invalidFieldIdsHintFor', () => {
     assert.match(out, /get_service_fields/);
   });
 });
+
+// Production 2026-11-25..12-02: QuickSight failed 72 times in 15 retry
+// episodes (3 recovered). The refusal named the missing field but never
+// surfaced the catalog's guidance, and for reader-activity fields sent to
+// the wrong template it suggested author fields ("Did you mean
+// percentAnnualAuthors?") instead of the template switch.
+describe('nextStepFor — catalog traps and cross-template fields', () => {
+  const QS = 'amazonQuickSightReadersAuthorsSpice';
+  const QS_CATALOG = new Map([[QS, {
+    serviceCode: QS,
+    displayName: 'Amazon QuickSight Readers, Authors, SPICE',
+    required: [{ field: 'spiceGBs', example: '10' }],
+    traps: ['spiceGBs is REQUIRED in every QuickSight config.'],
+  }]]);
+
+  it('appends the catalog trap to a single required-field-presence hint', () => {
+    const out = nextStepFor({
+      status: 'required-input',
+      services: [{ failures: [{
+        predicate: 'required-field-presence', severity: 'required-only',
+        message: `required component "spiceGBs" missing from calculationComponents for ${QS}`,
+        context: { serviceCode: QS, componentId: 'spiceGBs' },
+      }] }],
+    }, QS_CATALOG);
+    assert.match(out, /"spiceGBs"/);
+    assert.match(out, /Example: "10"/);
+    assert.match(out, /Catalog hint: spiceGBs is REQUIRED/);
+  });
+
+  it('appends the catalog trap to the batched required-field hint', () => {
+    const f = (id) => ({ predicate: 'required-field-presence', severity: 'required-only',
+      message: `required component "${id}" missing`, context: { serviceCode: QS, componentId: id } });
+    const out = nextStepFor({ status: 'required-input', services: [{ failures: [f('spiceGBs'), f('numberOfReaders')] }] }, QS_CATALOG);
+    assert.match(out, /2 required fields/);
+    assert.match(out, /Catalog hint: spiceGBs is REQUIRED/);
+  });
+
+  it('names the template (estimateFor) when an unknown field exists in another template', () => {
+    const out = nextStepFor({
+      status: 'required-input',
+      services: [{ failures: [{
+        predicate: 'unknown-field-id', severity: 'required-only',
+        message: `unknown component "percentActiveReaders" in calculationComponents for ${QS}.`,
+        context: { serviceCode: QS, componentId: 'percentActiveReaders', estimateFor: 'userPricing',
+                   suggestions: ['percentAnnualAuthors'], otherTemplates: ['capacityPricing'] },
+      }] }],
+    }, QS_CATALOG);
+    assert.match(out, /percentActiveReaders/);
+    assert.match(out, /"estimateFor": "capacityPricing"/);
+    assert.match(out, /userPricing/);
+    assert.doesNotMatch(out, /Did you mean/);
+  });
+
+  it('keeps the generic unknown-field hint when no other template has the field', () => {
+    const out = nextStepFor({
+      status: 'required-input',
+      services: [{ failures: [{
+        predicate: 'unknown-field-id', severity: 'required-only',
+        message: `unknown component "spiceGB" in calculationComponents for ${QS}. Did you mean: "spiceGBs"?`,
+        context: { serviceCode: QS, componentId: 'spiceGB', suggestions: ['spiceGBs'], otherTemplates: [] },
+      }] }],
+    }, QS_CATALOG);
+    assert.match(out, /Did you mean: "spiceGBs"/);
+    assert.doesNotMatch(out, /estimateFor/);
+  });
+});
