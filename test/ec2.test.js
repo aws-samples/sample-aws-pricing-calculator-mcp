@@ -316,9 +316,34 @@ describe('EC2 pricing normalization + fail-fast', () => {
     assert.equal(result.pricingStrategy.value.selectedOption, 'instance-savings');
   });
 
-  it('spot works as string shorthand and object model', () => {
-    assert.equal(transformConfig({ pricingStrategy: 'spot' }).pricingStrategy.value.selectedOption, 'spot');
-    assert.equal(transformConfig({ pricingStrategy: { model: 'spot' } }).pricingStrategy.value.selectedOption, 'spot');
+  it('builds the calculator UI Spot payload with the assumed discount', () => {
+    const fromString = transformConfig({ pricingStrategy: 'spot' }).pricingStrategy.value;
+    assert.deepEqual(fromString, {
+      selectedOption: 'spot', spotDiscountPercentage: '54',
+    });
+    assert.equal(fromString.term, undefined, 'Spot has no RI/SP term');
+    assert.equal(fromString.upfrontPayment, undefined, 'Spot has no upfront payment');
+    assert.equal(fromString.model, undefined, 'model is agent-facing, not a saved-blob field');
+    assert.equal(fromString.utilizationValue, undefined,
+      'Spot is priced for the full month; utilizationValue is not a Spot field');
+
+    const fromObject = transformConfig({ pricingStrategy: { model: 'spot' } }).pricingStrategy.value;
+    assert.deepEqual(fromObject, {
+      selectedOption: 'spot', spotDiscountPercentage: '54',
+    });
+  });
+
+  it('rejects partial utilization for Spot instead of silently ignoring it', () => {
+    assert.throws(
+      () => transformConfig({ pricingStrategy: 'spot', utilization: 50 }),
+      /full month/i);
+  });
+
+  it('allows full-month utilization for Spot', () => {
+    const result = transformConfig({ pricingStrategy: 'spot', utilization: 100 });
+    assert.deepEqual(result.pricingStrategy.value, {
+      selectedOption: 'spot', spotDiscountPercentage: '54',
+    });
   });
 
   it('utilization envelope without model still defaults to on-demand (no false rejection)', () => {
@@ -337,6 +362,33 @@ describe('EC2 pricing normalization + fail-fast', () => {
     const badTerm = validatePricingStrategy({ model: 'instanceSavings', term: 'forever' });
     assert.equal(badTerm.ok, false);
     assert.match(badTerm.error, /Valid term values/);
+  });
+});
+
+describe('EC2 Spot utilization validation', () => {
+  const { validateSpotUtilization } = require('../lib/aws/ec2');
+
+  it('rejects a partial-utilization Spot config', () => {
+    const r = validateSpotUtilization({ pricingStrategy: 'spot', utilization: 50 });
+    assert.equal(r.ok, false);
+    assert.match(r.error, /full month/i);
+  });
+
+  it('rejects utilizationValue inside a Spot pricing envelope', () => {
+    const r = validateSpotUtilization({
+      pricingStrategy: { value: { selectedOption: 'spot', utilizationValue: '50' } },
+    });
+    assert.equal(r.ok, false);
+    assert.match(r.error, /full month/i);
+  });
+
+  it('allows Spot at full-month utilization', () => {
+    assert.deepEqual(validateSpotUtilization({ pricingStrategy: 'spot', utilization: 100 }), { ok: true });
+    assert.deepEqual(validateSpotUtilization({ pricingStrategy: 'spot' }), { ok: true });
+  });
+
+  it('does not apply the Spot restriction to On-Demand', () => {
+    assert.deepEqual(validateSpotUtilization({ pricingStrategy: 'ondemand', utilization: 50 }), { ok: true });
   });
 });
 

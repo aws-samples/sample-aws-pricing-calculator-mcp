@@ -201,7 +201,13 @@ On first use, the server fetches the AWS Calculator manifest from CloudFront (~4
 
 ### EC2 handling
 
-EC2 uses a custom config transform (`lib/aws/ec2.js`) that converts agent-friendly fields (instance type, OS, pricing strategy) into the `ec2Enhancement` format the calculator expects. Supports On-Demand, Savings Plans, Reserved Instances, and Spot pricing.
+EC2 uses a custom config transform (`lib/aws/ec2.js`) that converts agent-friendly fields (instance type, OS, pricing strategy) into the `ec2Enhancement` format the calculator expects. Supports On-Demand, Savings Plans, Reserved Instances, and Spot pricing. Spot uses a fixed 54% discount assumption and is full-month only; partial-utilization Spot requests are rejected.
+
+### Template defaults
+
+The calculator page pre-fills a template's dropdowns from the manifest before it prices anything, so a config that omits one still prices in the browser. At save time the server does the same (`lib/aws/template-defaults.js`): any field the caller omitted is filled from the resolved template's own default. Without it, omitting a dropdown such as DynamoDB's `selectTableClass` left the pricing engine with nothing to resolve a rate card against and the whole line rendered $0.00.
+
+The fill is deliberately narrow. It runs only after the template is resolved, so it cannot change which template is inferred; it takes a dropdown default only when that value is one of the dropdown's own option ids (`defaultDropDownItem` often holds a label instead); it takes a non-dropdown default only when the field is required and the default is zero, so it can never buy storage or capacity nobody asked for; and it skips fields hidden by a `displayIf` gate, instance tables, and services with a custom transform. A value the caller supplied is never overwritten.
 
 ### Partition support
 

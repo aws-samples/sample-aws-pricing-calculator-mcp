@@ -2282,6 +2282,44 @@ describe('canRehydrate — ec2-pricing-invalid-value', () => {
     assert.equal(fails.length, 0, 'predicate is scoped to ec2Enhancement only');
   });
 
+  it('flags a Spot envelope without the discount the calculator needs', () => {
+    const r = canRehydrate({
+      savedBlob: blob({
+        pricingStrategy: { value: { selectedOption: 'spot' } },
+      }),
+      manifest: ANY_MANIFEST, perServiceDefinitions: PER_SVC,
+    });
+    const fails = r.services[0].failures.filter(f => f.predicate === 'ec2-pricing-invalid-value');
+    assert.equal(fails.length, 1);
+    assert.match(fails[0].message, /spotDiscountPercentage/);
+  });
+
+  it('does NOT flag the calculator UI Spot envelope', () => {
+    const r = canRehydrate({
+      savedBlob: blob({
+        pricingStrategy: { value: { selectedOption: 'spot', spotDiscountPercentage: '54' } },
+      }),
+      manifest: ANY_MANIFEST, perServiceDefinitions: PER_SVC,
+    });
+    const fails = r.services[0].failures.filter(f => f.predicate === 'ec2-pricing-invalid-value');
+    assert.equal(fails.length, 0);
+  });
+
+  it('flags Spot utilization because the calculator ignores it', () => {
+    const r = canRehydrate({
+      savedBlob: blob({
+        pricingStrategy: { value: {
+          selectedOption: 'spot', spotDiscountPercentage: '54',
+          utilizationValue: '50', utilizationUnit: '%Utilized/Month',
+        } },
+      }),
+      manifest: ANY_MANIFEST, perServiceDefinitions: PER_SVC,
+    });
+    const fails = r.services[0].failures.filter(f => f.predicate === 'ec2-pricing-invalid-value');
+    assert.equal(fails.length, 1);
+    assert.match(fails[0].message, /utilizationValue/);
+  });
+
   it('service status goes to required-input (refuses export) on an invalid value', () => {
     const r = canRehydrate({
       savedBlob: blob({

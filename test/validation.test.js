@@ -794,6 +794,40 @@ describe('validateConfigKeys', () => {
     assert.equal(r.error, null,
       `legit ec2 config should pass; got error: ${r.error}`);
   });
+
+  it('rejects partial utilization with Spot at add time', async () => {
+    const FAKE_MANIFEST_EC2 = {
+      awsServices: [
+        { key: 'ec2Enhancement', name: 'Amazon EC2', serviceCode: 'ec2Enhancement' },
+      ],
+    };
+    const FAKE_DEF = {
+      version: '1.0.0',
+      serviceCode: 'ec2Enhancement',
+      templates: [{
+        id: 'template',
+        cards: [{ inputSection: { components: [
+          { id: 'instanceType', type: 'input', subType: 'numericInput' },
+          { id: 'pricingStrategy', type: 'input', subType: 'dropdown',
+            options: [{ id: 'ondemand' }, { id: 'reserved' }, { id: 'spot' }] },
+          { id: 'utilization', type: 'input', subType: 'numericInput' },
+        ]}}],
+      }],
+    };
+    mockFetch([
+      ['manifest/en_US.json', FAKE_MANIFEST_EC2],
+      ['data/ec2Enhancement', FAKE_DEF],
+    ]);
+    const { validateConfigKeys } = require('../lib/lint/validation');
+    const r = await validateConfigKeys('ec2Enhancement', {
+      region: 'us-east-2',
+      instanceType: 't4g.nano',
+      pricingStrategy: 'spot',
+      utilization: 50,
+    });
+    assert.ok(r.error, 'Spot + 50% utilization must be rejected');
+    assert.match(r.error, /full month/i);
+  });
 });
 
 describe('validateFieldValue — dropdown', () => {

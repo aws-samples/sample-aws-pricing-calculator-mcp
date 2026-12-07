@@ -185,8 +185,136 @@ describe('toAWSPayload', () => {
     assert.deepEqual(svc.calculationComponents.numberOfRequests, { value: '1000', unit: 'millionPerMonth' });
   });
 
-  it('builds payload with grouped services', async () => {
+  // Issue #62: a dropdown carrying a manifest default that the caller
+  // omits must reach the saved blob, because the calculator page
+  // pre-fills it before pricing. dynamoDbOnDemand without
+  // `selectTableClass` priced the whole line at $0.00.
+  it('fills an omitted dropdown from the resolved template default (issue #62)', async () => {
+    const DDB_MANIFEST = {
+      awsServices: [
+        { key: 'amazonDynamoDb', name: 'Amazon DynamoDB', serviceCode: 'amazonDynamoDb',
+          subType: 'subServiceSelector', templates: ['dynamoDbOnDemand'] },
+        { key: 'dynamoDbOnDemand', name: 'DynamoDB on-demand capacity',
+          serviceCode: 'dynamoDbOnDemand', subType: 'subService' },
+      ],
+    };
     mockFetch([
+      ['manifest/en_US.json', DDB_MANIFEST],
+      ['data/amazonDynamoDb', { version: '0.0.9', serviceCode: 'amazonDynamoDb',
+        templateId: 'dynamoDbClassesGroup', templates: [{ id: 'dynamoDbClassesGroup' }] }],
+      ['data/dynamoDbOnDemand', { version: '0.0.5', serviceCode: 'dynamoDbOnDemand',
+        templates: [{
+          id: 'dynamoDBOnDemand',
+          cards: [{ inputSection: { components: [
+            { id: 'dataStorageSize', type: 'input', subType: 'fileSize' },
+            { id: 'selectTableClass', type: 'input', subType: 'dropdown',
+              defaultDropDownItem: 'standard' },
+          ] } }],
+        }] }],
+    ]);
+
+    const EB = require('../lib/aws/estimate-builder');
+    const eb = new EB('DDB defaults');
+    eb.addService('dynamoDbOnDemand', {
+      region: 'us-east-1',
+      description: 'Table',
+      dataStorageSize: { value: '20', unit: 'gb|NA' },
+    });
+
+    const payload = await eb.toAWSPayload();
+    const parent = Object.values(payload.services)[0];
+    const child = parent.subServices.find(s => s.serviceCode === 'dynamoDbOnDemand');
+
+    assert.deepEqual(child.calculationComponents.selectTableClass, { value: 'standard' },
+      'the omitted table-class dropdown must be saved with its template default');
+    assert.deepEqual(child.calculationComponents.dataStorageSize, { value: '20', unit: 'gb|NA' },
+      'caller-supplied fields must survive the fill unchanged');
+  });
+
+  it('does not overwrite a dropdown the caller set explicitly (issue #62)', async () => {
+    const DDB_MANIFEST = {
+      awsServices: [
+        { key: 'dynamoDbOnDemand', name: 'DynamoDB on-demand capacity',
+          serviceCode: 'dynamoDbOnDemand' },
+      ],
+    };
+    mockFetch([
+      ['manifest/en_US.json', DDB_MANIFEST],
+      ['data/dynamoDbOnDemand', { version: '0.0.5', serviceCode: 'dynamoDbOnDemand',
+        templates: [{
+          id: 'dynamoDBOnDemand',
+          cards: [{ inputSection: { components: [
+            { id: 'selectTableClass', type: 'input', subType: 'dropdown',
+              defaultDropDownItem: 'standard' },
+          ] } }],
+        }] }],
+    ]);
+
+    const EB = require('../lib/aws/estimate-builder');
+    const eb = new EB('DDB explicit class');
+    eb.addService('dynamoDbOnDemand', {
+      region: 'us-east-1',
+      description: 'Table',
+      selectTableClass: 'standardInfrequentAccess',
+    });
+
+    const payload = await eb.toAWSPayload();
+    const svc = Object.values(payload.services)[0];
+    assert.deepEqual(svc.calculationComponents.selectTableClass,
+      { value: 'standardInfrequentAccess' });
+  });
+
+  // The fill must run AFTER template inference. Injecting a template's
+  // own required fields into the config beforehand would change which
+  // template _inferTemplateId() scores highest — the Cognito failure the
+  // catalog trap describes, where Lite-tier fields in an Essentials
+  // config tie the scoring and fall back to Lite's $0 free tier.
+  it('fills template defaults without changing template inference (issue #62)', async () => {
+    const COGNITO_MANIFEST = {
+      awsServices: [
+        { key: 'amazonCognito', name: 'Amazon Cognito', serviceCode: 'amazonCognito' },
+      ],
+    };
+    const liteTemplate = {
+      id: 'Cognito',
+      cards: [{ inputSection: { components: [
+        { id: 'cognito_NumberOfMAUs', type: 'input', subType: 'numericInput' },
+        { id: 'optimizationRateTokenRequests', type: 'input', subType: 'percentInput',
+          defaultValue: 0, validations: { required: true } },
+      ] } }],
+    };
+    const essentialsTemplate = {
+      id: 'CognitoEssentials',
+      cards: [{ inputSection: { components: [
+        { id: 'cognito_NumberOfMAUs_Essential', type: 'input', subType: 'numericInput' },
+        { id: 'optimizationRateTokenRequests', type: 'input', subType: 'percentInput',
+          defaultValue: 0, validations: { required: true } },
+      ] } }],
+    };
+    mockFetch([
+      ['manifest/en_US.json', COGNITO_MANIFEST],
+      ['data/amazonCognito', { version: '0.0.3', serviceCode: 'amazonCognito',
+        templates: [liteTemplate, essentialsTemplate] }],
+    ]);
+
+    const EB = require('../lib/aws/estimate-builder');
+    const eb = new EB('Cognito Essentials');
+    eb.addService('amazonCognito', {
+      region: 'us-east-1',
+      description: 'Essentials tier',
+      cognito_NumberOfMAUs_Essential: '100000',
+    });
+
+    const payload = await eb.toAWSPayload();
+    const svc = Object.values(payload.services)[0];
+
+    assert.equal(svc.estimateFor, 'CognitoEssentials',
+      'inference must still resolve Essentials — the fill cannot skew scoring');
+    assert.deepEqual(svc.calculationComponents.optimizationRateTokenRequests, { value: '0' },
+      'the required percent field is filled from the resolved template default');
+  });
+
+  it('builds payload with grouped services', async () => {    mockFetch([
       ['manifest/en_US.json', FAKE_MANIFEST],
       ['data/aWSLambda', FAKE_DEFINITION],
       ['data/amazonS3Standard', FAKE_S3_DEFINITION],
