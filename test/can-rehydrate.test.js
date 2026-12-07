@@ -2906,3 +2906,38 @@ describe('canRehydrate — column-form-tuple-valid', () => {
       `valid OS/License tuple must pass even with untracked extra columns; got ${JSON.stringify(fails)}`);
   });
 });
+
+describe('canRehydrate — unknown-field-id names the template that owns the field', () => {
+  // Shape mirrors amazonQuickSightReadersAuthorsSpice: reader-activity
+  // fields live only in capacityPricing; userPricing is the default.
+  const qsDef = {
+    serviceCode: 'amazonQuickSightReadersAuthorsSpice',
+    templates: [
+      { id: 'userPricing', inputSections: [{ inputComponents: [
+        { id: 'numberOfReaders', type: 'input' }, { id: 'spiceGBs', type: 'input' }] }] },
+      { id: 'capacityPricing', inputSections: [{ inputComponents: [
+        { id: 'numberOfReaders', type: 'input' }, { id: 'percentActiveReaders', type: 'input' },
+        { id: 'spiceGBs', type: 'input' }] }] },
+    ],
+  };
+  const defs = new Map([['amazonQuickSightReadersAuthorsSpice', qsDef]]);
+  const blob = (cc) => ({ services: { s1: {
+    serviceCode: 'amazonQuickSightReadersAuthorsSpice', estimateFor: 'userPricing', calculationComponents: cc } } });
+
+  it('records otherTemplates and says so in the message', () => {
+    const r = canRehydrate({ savedBlob: blob({ numberOfReaders: { value: '20' }, spiceGBs: { value: '10' }, percentActiveReaders: { value: '5' } }),
+      manifest: ANY_MANIFEST, perServiceDefinitions: defs });
+    const f = r.services[0].failures.find(x => x.predicate === 'unknown-field-id');
+    assert.ok(f, `expected unknown-field-id, got ${JSON.stringify(r.services[0].failures)}`);
+    assert.deepEqual(f.context.otherTemplates, ['capacityPricing']);
+    assert.equal(f.context.estimateFor, 'userPricing');
+    assert.match(f.message, /capacityPricing/);
+  });
+
+  it('otherTemplates is empty for a field no template has', () => {
+    const r = canRehydrate({ savedBlob: blob({ numberOfReaders: { value: '20' }, spiceGBs: { value: '10' }, madeUpField: { value: '1' } }),
+      manifest: ANY_MANIFEST, perServiceDefinitions: defs });
+    const f = r.services[0].failures.find(x => x.predicate === 'unknown-field-id');
+    assert.deepEqual(f.context.otherTemplates, []);
+  });
+});

@@ -402,7 +402,12 @@ async function cmdSave(serviceCode) {
     if (services.length === 0) {
       roundTripIssue = 'fetched estimate has no services[]';
     } else {
-      const first = services[0];
+      // A child service the server nests under a parent envelope saves as
+      // top = parent (no fields of its own); check the child instead.
+      const top = services[0];
+      const first = top.serviceCode === serviceCode
+        ? top
+        : (top.subServices || []).find(s => s.serviceCode === serviceCode) || top;
       if (!first.calculationComponents || Object.keys(first.calculationComponents).length === 0) {
         roundTripIssue = 'fetched service has empty calculationComponents';
       } else {

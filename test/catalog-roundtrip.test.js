@@ -77,11 +77,18 @@ describe('catalog roundtrip', () => {
           }
         } else {
           // Plain service: assert serviceCode + estimateFor match the entry.
-          if (top.serviceCode !== entry.serviceCode) {
-            failures.push(`${entry.serviceCode}: serviceCode mismatch (got ${top.serviceCode})`);
+          // Child services the server nests under a parent envelope (ALB under
+          // elasticLoadBalancing, NAT/TGW under amazonVirtualPrivateCloud,
+          // QuickSight under amazonQuickSight) save as top = parent, with the
+          // entry's service in top.subServices — assert on that child.
+          const svc = top.serviceCode === entry.serviceCode
+            ? top
+            : (top.subServices || []).find(s => s.serviceCode === entry.serviceCode) || top;
+          if (svc.serviceCode !== entry.serviceCode) {
+            failures.push(`${entry.serviceCode}: serviceCode mismatch (got ${svc.serviceCode})`);
           }
-          if (entry.templateId && top.estimateFor !== entry.templateId) {
-            failures.push(`${entry.serviceCode}: estimateFor mismatch (expected ${entry.templateId}, got ${top.estimateFor})`);
+          if (entry.templateId && svc.estimateFor !== entry.templateId) {
+            failures.push(`${entry.serviceCode}: estimateFor mismatch (expected ${entry.templateId}, got ${svc.estimateFor})`);
           }
         }
       } catch (e) {

@@ -1,0 +1,68 @@
+{
+  "$schema": "../schema.json",
+  "serviceCode": "amazonQuickSightReadersAuthorsSpice",
+  "displayName": "Amazon QuickSight Readers, Authors, SPICE",
+  "templateId": "userPricing",
+  "status": "verified",
+  "required": [
+    {
+      "field": "spiceGBs",
+      "hint": "SPICE capacity in gigabytes (GB). Required in BOTH templates. The calculator UI pre-fills 10, but a saved estimate without it is refused, so always send it.",
+      "shape": "string",
+      "example": "10"
+    }
+  ],
+  "optional": [
+    {
+      "field": "numberOfReaders",
+      "hint": "Number of Readers (per-user pricing). Required when estimateFor is capacityPricing.",
+      "shape": "string",
+      "example": "10"
+    },
+    {
+      "field": "numberOfReaderPros",
+      "hint": "Number of Reader Pros",
+      "shape": "string",
+      "example": "0"
+    },
+    {
+      "field": "numberOfAuthors",
+      "hint": "Number of Authors",
+      "shape": "string",
+      "example": "1"
+    },
+    {
+      "field": "numberOfAuthorPros",
+      "hint": "Number of Author Pros",
+      "shape": "string",
+      "example": "0"
+    },
+    {
+      "field": "percentAnnualAuthors",
+      "hint": "Percent of Authors with an annual subscription (default 100). Must sum to 100 with percentMonthlyAuthors.",
+      "shape": "string",
+      "example": "100"
+    },
+    {
+      "field": "percentMonthlyAuthors",
+      "hint": "Percent of Authors paying month to month (default 0).",
+      "shape": "string",
+      "example": "0"
+    }
+  ],
+  "traps": [
+    "spiceGBs (SPICE capacity in GB) is REQUIRED in every QuickSight config, in both templates. Agents most often send only numberOfReaders + numberOfAuthors and get refused with 'required component \"spiceGBs\" missing'. Add \"spiceGBs\": \"<GB>\"; if the user gave no SPICE size, use \"10\" (the calculator's own default) and say you assumed it.",
+    "Two templates. Default (userPricing, per-user): numberOfReaders, numberOfReaderPros, numberOfAuthors, numberOfAuthorPros, percentAnnualAuthors, percentMonthlyAuthors, spiceGBs. Reader-activity fields percentActiveReaders / percentFrequentReaders / percentOccasionalReaders / percentInactiveReaders exist ONLY in the capacityPricing (reader session capacity) template: to use them, set \"estimateFor\": \"capacityPricing\" on the entry (it also requires numberOfReaders). Sending them without that estimateFor fails as unknown fields.",
+    "percentAnnualAuthors + percentMonthlyAuthors should add up to 100 (defaults 100 / 0)."
+  ],
+  "subServices": [],
+  "minimalConfig": {
+    "region": "us-east-1",
+    "description": "QuickSight BI",
+    "numberOfReaders": "20",
+    "numberOfAuthors": "2",
+    "spiceGBs": "100"
+  },
+  "lastVerifiedAt": "2026-12-02",
+  "verifiedEstimateId": "599793e5556ef91dddb163568f14496e91af7998"
+}

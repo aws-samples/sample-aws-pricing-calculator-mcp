@@ -2,6 +2,13 @@
 
 All notable changes to the AWS Pricing Calculator MCP server are documented here.
 
+## [Unreleased]
+
+- Added a **verified catalog entry for Amazon QuickSight Readers, Authors, SPICE** (`amazonQuickSightReadersAuthorsSpice`). `spiceGBs` is required in both templates and was the most common reason agents' QuickSight estimates were refused. The traps cover the missing `spiceGBs` and the `userPricing` / `capacityPricing` split. Verified by round-trip and browser check (20 Readers, 2 Authors, 100 GB SPICE renders at $90.40/month).
+- **Lint hints for fields from the wrong template.** When an unknown field exists in another template of the same service (e.g. QuickSight's reader-activity percentages, which are `capacityPricing`-only), the `unknown-field-id` failure now records `otherTemplates`, and the refusal names the template and the `"estimateFor"` to set instead of an edit-distance "did you mean" that pointed at unrelated fields.
+- **Missing-required-field refusals now include the catalog trap** for that service, single and batched, the same way parent-envelope hints already did.
+- Fixed `test/catalog-roundtrip.test.js` and `author-catalog.js save` misreading child services that are nested under a parent envelope. They compared the parent instead of the child. This clears the known `npm run test:network` failures for ALB, NAT Gateway and Transit Gateway.
+
 ## [1.3.8] - 2026-11-13
 
 - Fixed Issue [#57](https://github.com/aws-samples/sample-aws-pricing-calculator-mcp/issues/57)
