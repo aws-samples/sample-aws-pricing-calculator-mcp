@@ -63,10 +63,38 @@ const estimates = createEstimateStore();
 
 const pkg = require('./package.json');
 
-const server = new McpServer({
-  name: pkg.name,
-  version: pkg.version,
-});
+// Tool registrations are collected once and replayed onto a fresh McpServer
+// by buildServer(). The HTTP transport builds one server per request (see
+// createHttpApp); stdio builds one for the process. A McpServer holds only
+// the registrations and its current transport. Estimate state lives in
+// `estimates` (module-level), so separate requests still share it.
+const registrations = [];
+function tool(...args) { registrations.push(args); }
+
+// MCP_DISABLED_TOOLS: comma-separated tool names to leave unregistered, for
+// deployments that can't serve a tool — e.g. get_estimate_cost on a host
+// without Playwright/Chromium, where every call would only return install
+// instructions that nobody can act on. Read when the server is built.
+function parseDisabledTools(env = process.env) {
+  return new Set((env.MCP_DISABLED_TOOLS || '').split(',').map((s) => s.trim()).filter(Boolean));
+}
+function enabledToolNames(env = process.env) {
+  const disabled = parseDisabledTools(env);
+  return registrations.map(([name]) => name).filter((name) => !disabled.has(name));
+}
+let warnedUnknownDisabled = false;
+function buildServer(env = process.env) {
+  const disabled = parseDisabledTools(env);
+  if (!warnedUnknownDisabled) {
+    warnedUnknownDisabled = true;
+    const known = new Set(registrations.map(([name]) => name));
+    const unknown = [...disabled].filter((n) => !known.has(n));
+    if (unknown.length) process.stderr.write(`WARN: MCP_DISABLED_TOOLS names unknown tool(s): ${unknown.join(', ')}\n`);
+  }
+  const s = new McpServer({ name: pkg.name, version: pkg.version });
+  for (const args of registrations) if (!disabled.has(args[0])) s.tool(...args);
+  return s;
+}
 
 const helpers = createHandlerHelpers({ catalog });
 const {
@@ -80,21 +108,25 @@ const {
   annotateSearchResults,
 } = helpers;
 
-server.tool(
+tool(
   'get_server_info',
   desc.GET_SERVER_INFO,
   {},
   { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
-  traceTool('get_server_info', async () => mcpJsonOk({
+  traceTool('get_server_info', async () => getServerInfoResult())
+);
+
+function getServerInfoResult(env = process.env) {
+  return mcpJsonOk({
     name: pkg.name,
     version: pkg.version,
     description: pkg.description,
-    tools: ['search_services', 'get_service_fields', 'create_estimate', 'add_service', 'build_estimate', 'validate_estimate', 'export_estimate', 'import_estimate', 'get_estimate_cost', 'get_server_info'],
+    tools: enabledToolNames(env),
     partitions: Object.keys(PARTITIONS),
-  }))
-);
+  });
+}
 
-server.tool(
+tool(
   'search_services',
   desc.SEARCH_SERVICES,
   {
@@ -116,7 +148,7 @@ server.tool(
   })
 );
 
-server.tool(
+tool(
   'get_service_fields',
   desc.GET_SERVICE_FIELDS,
   {
@@ -166,7 +198,7 @@ server.tool(
   })
 );
 
-server.tool(
+tool(
   'create_estimate',
   desc.CREATE_ESTIMATE,
   {
@@ -192,7 +224,7 @@ server.tool(
   })
 );
 
-server.tool(
+tool(
   'add_service',
   desc.ADD_SERVICE,
   {
@@ -219,7 +251,7 @@ server.tool(
   })
 );
 
-server.tool(
+tool(
   'validate_estimate',
   desc.VALIDATE_ESTIMATE,
   { estimate_id: z.string().describe('Estimate ID from create_estimate or build_estimate') },
@@ -248,7 +280,7 @@ server.tool(
   })
 );
 
-server.tool(
+tool(
   'export_estimate',
   desc.EXPORT_ESTIMATE,
   { estimate_id: z.string().describe('Estimate ID from create_estimate') },
@@ -342,7 +374,7 @@ async function buildEstimateHandler({ services: servicesStr, name, partition }) 
   }
 }
 
-server.tool(
+tool(
   'build_estimate',
   desc.BUILD_ESTIMATE,
   {
@@ -354,7 +386,7 @@ server.tool(
   traceTool('build_estimate', buildEstimateHandler)
 );
 
-server.tool(
+tool(
   'import_estimate',
   desc.IMPORT_ESTIMATE,
   {
@@ -453,7 +485,7 @@ async function getEstimateCostHandler({ estimate_id }) {
   }
 }
 
-server.tool(
+tool(
   'get_estimate_cost',
   desc.GET_ESTIMATE_COST,
   {
@@ -463,55 +495,79 @@ server.tool(
   traceTool('get_estimate_cost', getEstimateCostHandler)
 );
 
+// MCP_HTTP_RESPONSE selects how the HTTP transport answers a POST:
+//   sse  (default) — a text/event-stream, the SDK's default
+//   json           — one application/json body; simpler for proxies and
+//                    clients, and no tool here streams progress
+// Anything else falls back to sse with a warning, so a typo can't take the
+// server down.
+function httpResponseMode(env = process.env) {
+  const v = (env.MCP_HTTP_RESPONSE || 'sse').toLowerCase();
+  if (v === 'sse' || v === 'json') return v;
+  process.stderr.write(`WARN: MCP_HTTP_RESPONSE="${env.MCP_HTTP_RESPONSE}" is not sse|json; using sse\n`);
+  return 'sse';
+}
+
+function createHttpApp(serverFactory, { responseMode = httpResponseMode() } = {}) {
+  // Lazy require: stdio is the default and most-used path. Hoisting these
+  // would force every stdio user (and the bundled stdio binary) to load
+  // Express + the streamable HTTP transport just to throw them away.
+  // nosemgrep: lazy-load-module
+  const { StreamableHTTPServerTransport } = require('@modelcontextprotocol/sdk/server/streamableHttp.js');
+  // nosemgrep: lazy-load-module
+  const express = require('express');
+  const app = express();
+  app.use(express.json({ limit: '10mb' }));
+  // No CSRF middleware: this endpoint speaks JSON-RPC, not HTML forms.
+  // It uses no cookies and relies on transport-level auth (bearer token /
+  // SigV4 / network policy) configured by the deployment, not browser
+  // origin trust.
+  app.post('/mcp', async (req, res) => {
+    // One McpServer + transport per request (the SDK's stateless pattern).
+    // A single shared server used to be close()d and reconnected on every
+    // POST, so any request arriving while a tool call was running — e.g. a
+    // hosting runtime's periodic MCP `ping` — tore down the in-flight call's
+    // transport. The tool still ran and its writes committed, but the result
+    // went to the newer transport: the caller got 200 with an empty body
+    // (SSE) or no response at all (JSON). Nothing is shared between
+    // requests except the module-level estimate store.
+    const server = serverFactory();
+    const transport = new StreamableHTTPServerTransport({
+      sessionIdGenerator: undefined,
+      enableJsonResponse: responseMode === 'json',
+    });
+    res.on('close', () => { transport.close(); server.close(); });
+    await server.connect(transport);
+    // Run the request inside an AsyncLocalStorage scope keyed on the
+    // inbound MCP session id (the deployment's HTTP front-end is
+    // expected to set the Mcp-Session-Id header on every request).
+    // Tool handlers and any helpers they call see this via
+    // currentSessionId() in lib/request-context (consumed by trace
+    // events and lib/aws/aws-client.js's save logs).
+    const mcpSessionId = req.headers['mcp-session-id'] || null;
+    await runWithSession(mcpSessionId, () =>
+      transport.handleRequest(req, res, req.body),
+    );
+  });
+  app.get('/mcp', (req, res) => res.writeHead(405).end('Method Not Allowed'));
+  app.delete('/mcp', (req, res) => res.writeHead(405).end('Method Not Allowed'));
+  return app;
+}
+
 async function main() {
   if (process.env.MCP_TRANSPORT === 'http') {
-    // Lazy require: stdio is the default and most-used path. Hoisting these
-    // would force every stdio user (and the bundled stdio binary) to load
-    // Express + the streamable HTTP transport just to throw them away.
-    // nosemgrep: lazy-load-module
-    const { StreamableHTTPServerTransport } = require('@modelcontextprotocol/sdk/server/streamableHttp.js');
-    // nosemgrep: lazy-load-module
-    const express = require('express');
-    const app = express();
-    app.use(express.json({ limit: '10mb' }));
-    // No CSRF middleware: this endpoint speaks JSON-RPC, not HTML forms.
-    // It uses no cookies and relies on transport-level auth (bearer token /
-    // SigV4 / network policy) configured by the deployment, not browser
-    // origin trust.
-    app.post('/mcp', async (req, res) => {
-      // Long-lived containers behind a persistent-connection front-end
-      // (HTTP/2-style) don't always fire res.on('close') between requests.
-      // Disconnect any prior transport before attaching the new one —
-      // McpServer.close() is a no-op when nothing is connected.
-      await server.close();
-      const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined });
-      res.on('close', () => transport.close());
-      await server.connect(transport);
-      // Run the request inside an AsyncLocalStorage scope keyed on the
-      // inbound MCP session id (the deployment's HTTP front-end is
-      // expected to set the Mcp-Session-Id header on every request).
-      // Tool handlers and any helpers they call see this via
-      // currentSessionId() in lib/request-context (consumed by trace
-      // events and lib/aws/aws-client.js's save logs).
-      const mcpSessionId = req.headers['mcp-session-id'] || null;
-      await runWithSession(mcpSessionId, () =>
-        transport.handleRequest(req, res, req.body),
-      );
-    });
-    app.get('/mcp', (req, res) => res.writeHead(405).end('Method Not Allowed'));
-    app.delete('/mcp', (req, res) => res.writeHead(405).end('Method Not Allowed'));
     const port = process.env.PORT || 8000;
     const host = process.env.HOST || '127.0.0.1';
-    app.listen(port, host, () => console.error(`MCP server listening on ${host}:${port}`));
+    createHttpApp(buildServer).listen(port, host, () => console.error(`MCP server listening on ${host}:${port}`));
   } else {
     const transport = new StdioServerTransport();
-    await server.connect(transport);
+    await buildServer().connect(transport);
   }
 }
 
 // Test-only export. Production callers ignore this. Lets tests inspect the
 // configured store and any other internals without forking the module.
-module.exports = { __test: { store: estimates, addEntries, exportWithLint, lintEstimate, buildEstimateHandler, getEstimateCostHandler } };
+module.exports = { __test: { store: estimates, buildServer, createHttpApp, httpResponseMode, parseDisabledTools, getServerInfoResult, addEntries, exportWithLint, lintEstimate, buildEstimateHandler, getEstimateCostHandler } };
 
 // Auto-start when invoked directly (`node mcp-server.js`) or when the
 // HTTP-mode env var is set. The latter handles bundled deployments where
