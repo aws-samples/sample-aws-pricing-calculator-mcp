@@ -459,3 +459,44 @@ describe('EC2 tenancy-remap trace event', () => {
     assert.equal(remaps.length, 0);
   });
 });
+
+describe('EC2 Spot discount', () => {
+  const { validateSpotDiscount } = require('../lib/aws/ec2');
+  const spotValue = (config) => transformConfig(config).pricingStrategy.value;
+
+  it('keeps the 54% default when no discount is given', () => {
+    assert.deepEqual(spotValue({ pricingStrategy: 'spot' }),
+      { selectedOption: 'spot', spotDiscountPercentage: '54' });
+  });
+
+  it('saves a top-level spotDiscount as spotDiscountPercentage', () => {
+    assert.deepEqual(spotValue({ pricingStrategy: 'spot', spotDiscount: 50 }),
+      { selectedOption: 'spot', spotDiscountPercentage: '50' });
+  });
+
+  it('reads spotDiscount from the pricingStrategy object', () => {
+    assert.equal(spotValue({ pricingStrategy: { model: 'spot', spotDiscount: '35' } }).spotDiscountPercentage, '35');
+  });
+
+  it('keeps spotDiscountPercentage from a re-imported saved blob', () => {
+    const saved = { value: { selectedOption: 'spot', spotDiscountPercentage: '62' } };
+    assert.equal(spotValue({ pricingStrategy: saved }).spotDiscountPercentage, '62');
+  });
+
+  it('accepts 0 (Spot at the On-Demand rate)', () => {
+    assert.equal(spotValue({ pricingStrategy: 'spot', spotDiscount: 0 }).spotDiscountPercentage, '0');
+  });
+
+  it('rejects a discount outside 0-100 at transform and at validation', () => {
+    for (const bad of [-1, 101, 'half']) {
+      assert.throws(() => transformConfig({ pricingStrategy: 'spot', spotDiscount: bad }), /spotDiscount/);
+      assert.equal(validateSpotDiscount({ pricingStrategy: 'spot', spotDiscount: bad }).ok, false);
+    }
+  });
+
+  it('ignores spotDiscount for non-Spot models', () => {
+    const v = spotValue({ pricingStrategy: 'ondemand', spotDiscount: 50 });
+    assert.equal(v.selectedOption, 'on-demand');
+    assert.equal(v.spotDiscountPercentage, undefined);
+  });
+});
