@@ -459,3 +459,49 @@ describe('EC2 tenancy-remap trace event', () => {
     assert.equal(remaps.length, 0);
   });
 });
+
+describe('EC2 On-Demand utilizationUnit', () => {
+  const { validateUtilizationUnit } = require('../lib/aws/ec2');
+  const ps = (config) => transformConfig({ pricingStrategy: 'ondemand', ...config }).pricingStrategy.value;
+
+  it('keeps %Utilized/Month when no unit is given', () => {
+    assert.equal(ps({ utilization: '80' }).utilizationUnit, '%Utilized/Month');
+  });
+
+  it('saves Hours/Month with the hour count', () => {
+    const v = ps({ utilization: '145', utilizationUnit: 'Hours/Month' });
+    assert.equal(v.utilizationValue, '145');
+    assert.equal(v.utilizationUnit, 'Hours/Month');
+  });
+
+  it('accepts Hours/Day and Hours/Week', () => {
+    assert.equal(ps({ utilization: '8', utilizationUnit: 'Hours/Day' }).utilizationUnit, 'Hours/Day');
+    assert.equal(ps({ utilization: '40', utilizationUnit: 'Hours/Week' }).utilizationUnit, 'Hours/Week');
+  });
+
+  it('accepts only the calculator unit ids (no aliases)', () => {
+    assert.throws(() => ps({ utilization: '200', utilizationUnit: 'hoursPerMonth' }), /utilizationUnit/);
+  });
+
+  it('keeps the unit from a re-imported saved envelope, including the UI { value, label } shape', () => {
+    const saved = { value: { selectedOption: 'on-demand', utilizationValue: '730', utilizationUnit: 'Hours/Month' } };
+    assert.equal(ps({ pricingStrategy: saved }).utilizationUnit, 'Hours/Month');
+    const ui = { value: { selectedOption: 'on-demand', utilizationValue: '8', utilizationUnit: { value: 'Hours/Day', label: 'Hours / Day' } } };
+    assert.equal(ps({ pricingStrategy: ui }).utilizationUnit, 'Hours/Day');
+  });
+
+  it('rejects an unknown unit', () => {
+    assert.throws(() => ps({ utilization: '5', utilizationUnit: 'Minutes/Day' }), /utilizationUnit/);
+    assert.equal(validateUtilizationUnit({ utilization: '5', utilizationUnit: 'Minutes/Day' }).ok, false);
+  });
+
+  it('rejects utilization above the unit maximum', () => {
+    assert.equal(validateUtilizationUnit({ utilization: '875', utilizationUnit: 'Hours/Month' }).ok, false);
+    assert.equal(validateUtilizationUnit({ utilization: '25', utilizationUnit: 'Hours/Day' }).ok, false);
+    assert.equal(validateUtilizationUnit({ utilization: '730', utilizationUnit: 'Hours/Month' }).ok, true);
+  });
+
+  it('does not add a range check to percent-only configs', () => {
+    assert.equal(validateUtilizationUnit({ utilization: '80' }).ok, true);
+  });
+});
