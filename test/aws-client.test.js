@@ -311,3 +311,26 @@ describe('saveEstimate trace events', () => {
     assert.equal(fail.estimateId, 'local-est-id-100');
   });
 });
+
+describe('findService exact-case match', () => {
+  const { findService } = require('../lib/aws/aws-client');
+  // Manifest order matters: the WorkSpaces parent selector is listed
+  // before WorkSpaces Personal, and the two codes differ only by case.
+  const manifest = new Map([
+    ['amazonWorkSpaces', { key: 'amazonWorkSpaces', name: 'Amazon WorkSpaces', subType: 'subServiceSelector' }],
+    ['amazonWorkspaces', { key: 'amazonWorkspaces', name: 'WorkSpaces Personal', subType: 'subService' }],
+  ]);
+
+  it('returns the service whose key matches exactly, even when a case variant comes first', () => {
+    assert.equal(findService(manifest, 'amazonWorkspaces').name, 'WorkSpaces Personal');
+    assert.equal(findService(manifest, 'amazonWorkSpaces').name, 'Amazon WorkSpaces');
+  });
+
+  it('still falls back to a case-insensitive key match', () => {
+    assert.equal(findService(manifest, 'AMAZONWORKSPACES').name, 'Amazon WorkSpaces');
+  });
+
+  it('still matches by display name', () => {
+    assert.equal(findService(manifest, 'workspaces personal').name, 'WorkSpaces Personal');
+  });
+});
