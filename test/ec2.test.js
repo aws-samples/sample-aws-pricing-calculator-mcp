@@ -459,3 +459,34 @@ describe('EC2 tenancy-remap trace event', () => {
     assert.equal(remaps.length, 0);
   });
 });
+
+describe('EC2 workload type (issue #63)', () => {
+  const monthly = {
+    baseline: { value: '0' }, peak: { value: '120' },
+    days: { value: '0' }, hours: { value: '1' }, minutes: { value: '0' },
+  };
+
+  it('saves workloadSelection from a canonical monthly workload envelope', () => {
+    const r = transformConfig({ workload: { value: { workloadType: 'monthly', data: monthly } } });
+    assert.equal(r.workloadSelection.value, 'monthly');
+    assert.deepEqual(r.workload.value, { workloadType: 'monthly', data: monthly });
+  });
+
+  it('wraps a { workloadType, data } object instead of replacing it with consistent', () => {
+    const r = transformConfig({ workload: { workloadType: 'monthly', data: monthly } });
+    assert.equal(r.workloadSelection.value, 'monthly');
+    assert.deepEqual(r.workload.value, { workloadType: 'monthly', data: monthly });
+  });
+
+  it('keeps consistent for a scalar instance count', () => {
+    const r = transformConfig({ workload: 3 });
+    assert.equal(r.workloadSelection.value, 'consistent');
+    assert.deepEqual(r.workload.value, { workloadType: 'consistent', data: '3' });
+  });
+
+  it('still falls back to consistent for an object with an unknown workload type', () => {
+    const r = transformConfig({ workload: { workloadType: 'hourly', data: {} } });
+    assert.equal(r.workloadSelection.value, 'consistent');
+    assert.deepEqual(r.workload.value, { workloadType: 'consistent', data: '1' });
+  });
+});
