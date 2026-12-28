@@ -165,6 +165,16 @@ describe('EC2 pricing strategy', () => {
     assert.equal(result.pricingStrategy.value.selectedOption, 'standard');
   });
 
+  // Issue #73
+  for (const tenancy of ['dedicated', 'host']) {
+    it(`saves reserved as model "standard" under ${tenancy} tenancy`, () => {
+      const result = transformConfig({ pricingStrategy: 'reserved1yrNoUpfront', tenancy });
+      assert.deepEqual(result.pricingStrategy.value, {
+        selectedOption: 'standard', term: '1 Year', upfrontPayment: 'None', model: 'standard',
+      });
+    });
+  }
+
   it('handles on-demand with utilization', () => {
     const result = transformConfig({ pricingStrategy: 'ondemand', utilization: 75 });
     const ps = result.pricingStrategy.value;
